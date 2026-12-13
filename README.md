@@ -8,12 +8,14 @@ On posters, next to the Movie or Series label:
 
 | Badge | Meaning |
 | --- | --- |
-| **Digital** (green) | Released on digital or physical media |
-| **In theaters** (orange) | In theaters, no digital release yet |
+| Cloud icon and **Out** (green) | Released on digital or physical media |
+| Ticket icon and **Cine** (orange) | In theaters, no digital release yet |
 | Cloud icon and a date (teal outline) | Digital release scheduled |
 | Ticket icon and a date (orange outline) | Theatrical release scheduled |
-| **Aired** (green) | Series that started airing |
+| Cloud icon and **Aired** (green) | Series that started airing |
 | Calendar icon and a date (teal outline) | Series not aired yet |
+
+Dates show as a short day and month, or only the year when the release is more than 11 months away.
 
 - Release dates come from TMDB. They count the Discover region of the user, or of the server, plus the United States.
 - Without a digital date on TMDB, a movie counts as digital 120 days after its theatrical release. The movie page says it is an estimate.

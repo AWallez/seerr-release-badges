@@ -443,10 +443,10 @@ index f541e6a..ca065d9 100644
              {data.title}{' '}
 diff --git a/src/components/TitleCard/HomeReleaseBadge.tsx b/src/components/TitleCard/HomeReleaseBadge.tsx
 new file mode 100644
-index 0000000..e5166f4
+index 0000000..031e7fa
 --- /dev/null
 +++ b/src/components/TitleCard/HomeReleaseBadge.tsx
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,203 @@
 +import defineMessages from '@app/utils/defineMessages';
 +import { CalendarIcon, CloudIcon, TicketIcon } from '@heroicons/react/20/solid';
 +import type { HomeRelease } from '@server/lib/homeRelease';
@@ -456,8 +456,8 @@ index 0000000..e5166f4
 +import useSWR from 'swr';
 +
 +const messages = defineMessages('components.TitleCard.HomeReleaseBadge', {
-+  digital: 'Digital',
-+  inTheaters: 'In theaters',
++  digital: 'Out',
++  inTheaters: 'Cine',
 +  aired: 'Aired',
 +  digitalReleasedOn: 'Digital release on {date}',
 +  digitalLikely: 'Released in theaters on {date}, digital release very likely',
@@ -486,10 +486,8 @@ index 0000000..e5166f4
 +interface BadgeContent {
 +  tone: Tone;
 +  icon: React.ElementType;
-+  /** Word or short date shown on title cards */
++  /** Short word or date shown on title cards */
 +  label: string;
-+  /** Dates need the icon to tell digital from theaters; words do not */
-+  iconOnCard: boolean;
 +  description: string;
 +}
 +
@@ -500,7 +498,7 @@ index 0000000..e5166f4
 +  theaterLater: 'border-orange-500 bg-gray-900/85 text-orange-200',
 +};
 +
-+// Beyond this, the day matters less than the year: show "Jan 2028"
++// Beyond this, the year alone is enough: "2028"
 +const FAR_DATE_MS = 335 * 24 * 60 * 60 * 1000;
 +
 +const HomeReleaseBadge = ({
@@ -531,8 +529,8 @@ index 0000000..e5166f4
 +    intl.formatDate(
 +      date,
 +      Math.abs(Date.parse(date) - Date.now()) > FAR_DATE_MS
-+        ? { month: 'short', year: 'numeric', timeZone: 'UTC' }
-+        : { day: 'numeric', month: 'short', timeZone: 'UTC' }
++        ? { year: 'numeric', timeZone: 'UTC' }
++        : { day: '2-digit', month: '2-digit', timeZone: 'UTC' }
 +    );
 +
 +  let content: BadgeContent | undefined;
@@ -547,7 +545,6 @@ index 0000000..e5166f4
 +          tone: 'digitalNow',
 +          icon: CloudIcon,
 +          label: intl.formatMessage(messages.digital),
-+          iconOnCard: false,
 +          description: intl.formatMessage(
 +            release.estimated
 +              ? messages.digitalLikely
@@ -561,7 +558,6 @@ index 0000000..e5166f4
 +          tone: 'digitalLater',
 +          icon: CloudIcon,
 +          label: shortDate(date),
-+          iconOnCard: true,
 +          description: intl.formatMessage(messages.digitalScheduledOn, {
 +            date: longDate(date),
 +          }),
@@ -572,7 +568,6 @@ index 0000000..e5166f4
 +          tone: 'theaterNow',
 +          icon: TicketIcon,
 +          label: intl.formatMessage(messages.inTheaters),
-+          iconOnCard: false,
 +          description: intl.formatMessage(messages.inTheatersSince, {
 +            date: longDate(date),
 +          }),
@@ -583,7 +578,6 @@ index 0000000..e5166f4
 +          tone: 'theaterLater',
 +          icon: TicketIcon,
 +          label: shortDate(date),
-+          iconOnCard: true,
 +          description: intl.formatMessage(messages.inTheatersOn, {
 +            date: longDate(date),
 +          }),
@@ -597,7 +591,6 @@ index 0000000..e5166f4
 +          tone: 'digitalNow',
 +          icon: CloudIcon,
 +          label: intl.formatMessage(messages.aired),
-+          iconOnCard: false,
 +          description: intl.formatMessage(messages.airingSince, {
 +            date: longDate(firstAirDate),
 +          }),
@@ -606,7 +599,6 @@ index 0000000..e5166f4
 +          tone: 'digitalLater',
 +          icon: CalendarIcon,
 +          label: shortDate(firstAirDate),
-+          iconOnCard: true,
 +          description: intl.formatMessage(messages.premieresOn, {
 +            date: longDate(firstAirDate),
 +          }),
@@ -645,10 +637,11 @@ index 0000000..e5166f4
 +      data-testid="home-release-badge"
 +    >
 +      <div
-+        className="flex h-4 items-center gap-1 whitespace-nowrap px-2 text-xs font-medium uppercase tracking-wider sm:h-5"
++        className="flex h-4 items-center gap-0.5 whitespace-nowrap px-1.5 text-xs font-medium uppercase tracking-wider sm:h-5 md:gap-1 md:px-2"
 +        aria-hidden="true"
 +      >
-+        {content.iconOnCard && <Icon className="h-3 w-3 flex-none" />}
++        {/* Tighter below md, to fit 144 px phone cards on one line */}
++        <Icon className="h-2.5 w-2.5 flex-none md:h-3 md:w-3" />
 +        {content.label}
 +      </div>
 +      <span className="sr-only">{content.description}</span>
@@ -658,7 +651,7 @@ index 0000000..e5166f4
 +
 +export default HomeReleaseBadge;
 diff --git a/src/components/TitleCard/index.tsx b/src/components/TitleCard/index.tsx
-index 7f42004..f50b31f 100644
+index 7f42004..1e31df6 100644
 --- a/src/components/TitleCard/index.tsx
 +++ b/src/components/TitleCard/index.tsx
 @@ -6,6 +6,7 @@ import StatusBadgeMini from '@app/components/Common/StatusBadgeMini';
@@ -700,7 +693,7 @@ index 7f42004..f50b31f 100644
 +          <div className="absolute left-0 right-0 flex flex-col gap-1 p-2">
 +            {/* Type pill and release badge on one line, wrapping if too long */}
 +            <div className="flex items-center justify-between">
-+              <div className="pointer-events-none z-40 flex min-w-0 flex-wrap items-center gap-1 self-start">
++              <div className="pointer-events-none z-40 flex min-w-0 flex-wrap items-center gap-0.5 self-start md:gap-1">
 +                <div
 +                  className={`rounded-full border shadow-md ${
 +                    mediaType === 'movie' || mediaType === 'collection'
@@ -708,7 +701,7 @@ index 7f42004..f50b31f 100644
 +                      : 'border-purple-600 bg-purple-600/80'
 +                  }`}
 +                >
-+                  <div className="flex h-4 items-center px-2 py-2 text-center text-xs font-medium uppercase tracking-wider text-white sm:h-5">
++                  <div className="flex h-4 items-center px-1.5 py-2 text-center text-xs font-medium uppercase tracking-wider text-white sm:h-5 md:px-2">
 +                    {mediaType === 'movie'
 +                      ? intl.formatMessage(globalMessages.movie)
 +                      : mediaType === 'collection'
@@ -832,7 +825,7 @@ index e6cfeb8..6f79f9c 100644
            <h1 data-testid="media-title">
              {data.name}{' '}
 diff --git a/src/i18n/locale/en.json b/src/i18n/locale/en.json
-index 4a1a0ee..03c9afc 100644
+index 4a1a0ee..b7fa12e 100644
 --- a/src/i18n/locale/en.json
 +++ b/src/i18n/locale/en.json
 @@ -1358,6 +1358,16 @@
@@ -841,11 +834,11 @@ index 4a1a0ee..03c9afc 100644
    "components.StatusChecker.restartRequiredDescription": "Please restart the server to apply the updated settings.",
 +  "components.TitleCard.HomeReleaseBadge.aired": "Aired",
 +  "components.TitleCard.HomeReleaseBadge.airingSince": "Airing since {date}",
-+  "components.TitleCard.HomeReleaseBadge.digital": "Digital",
++  "components.TitleCard.HomeReleaseBadge.digital": "Out",
 +  "components.TitleCard.HomeReleaseBadge.digitalLikely": "Released in theaters on {date}, digital release very likely",
 +  "components.TitleCard.HomeReleaseBadge.digitalReleasedOn": "Digital release on {date}",
 +  "components.TitleCard.HomeReleaseBadge.digitalScheduledOn": "Digital release expected on {date}",
-+  "components.TitleCard.HomeReleaseBadge.inTheaters": "In theaters",
++  "components.TitleCard.HomeReleaseBadge.inTheaters": "Cine",
 +  "components.TitleCard.HomeReleaseBadge.inTheatersOn": "In theaters on {date}",
 +  "components.TitleCard.HomeReleaseBadge.inTheatersSince": "In theaters since {date}, no digital release yet",
 +  "components.TitleCard.HomeReleaseBadge.premieresOn": "Premieres on {date}",
@@ -853,20 +846,20 @@ index 4a1a0ee..03c9afc 100644
    "components.TitleCard.cleardata": "Clear Data",
    "components.TitleCard.mediaerror": "{mediaType} Not Found",
 diff --git a/src/i18n/locale/fr.json b/src/i18n/locale/fr.json
-index 0f540f1..fa296e6 100644
+index 0f540f1..2aacfcf 100644
 --- a/src/i18n/locale/fr.json
 +++ b/src/i18n/locale/fr.json
 @@ -1072,6 +1072,16 @@
    "components.PermissionEdit.autorequestSeriesDescription": "Autorise l'envoi de demandes automatiques pour les séries non-4K via la liste de suivi Plex.",
    "components.StatusChecker.appUpdatedDescription": "Veuillez cliquer sur le bouton ci-dessous pour recharger l'application.",
    "components.StatusChecker.restartRequiredDescription": "Veuillez redémarrer le serveur pour appliquer les paramètres mis à jour.",
-+  "components.TitleCard.HomeReleaseBadge.aired": "Diffusée",
++  "components.TitleCard.HomeReleaseBadge.aired": "Dispo",
 +  "components.TitleCard.HomeReleaseBadge.airingSince": "Diffusée depuis le {date}",
-+  "components.TitleCard.HomeReleaseBadge.digital": "Numérique",
++  "components.TitleCard.HomeReleaseBadge.digital": "Dispo",
 +  "components.TitleCard.HomeReleaseBadge.digitalLikely": "Sorti au cinéma le {date}, sortie numérique très probable",
 +  "components.TitleCard.HomeReleaseBadge.digitalReleasedOn": "Sortie numérique le {date}",
 +  "components.TitleCard.HomeReleaseBadge.digitalScheduledOn": "Sortie numérique prévue le {date}",
-+  "components.TitleCard.HomeReleaseBadge.inTheaters": "Au cinéma",
++  "components.TitleCard.HomeReleaseBadge.inTheaters": "Ciné",
 +  "components.TitleCard.HomeReleaseBadge.inTheatersOn": "Au cinéma le {date}",
 +  "components.TitleCard.HomeReleaseBadge.inTheatersSince": "Au cinéma depuis le {date}, pas encore de sortie numérique",
 +  "components.TitleCard.HomeReleaseBadge.premieresOn": "Première diffusion le {date}",
