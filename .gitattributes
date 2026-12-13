@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# The patch must reach git apply byte for byte
+*.patch -text

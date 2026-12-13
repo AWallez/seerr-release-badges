@@ -1,0 +1,875 @@
+diff --git a/seerr-api.yml b/seerr-api.yml
+index 24b825c..b33484f 100644
+--- a/seerr-api.yml
++++ b/seerr-api.yml
+@@ -7041,6 +7041,44 @@ paths:
+                       criticsScore:
+                         type: number
+                         example: 6.5
++  /movie/{movieId}/homerelease:
++    get:
++      summary: Get movie home release status
++      description: Returns whether the movie has a digital or physical release, in the discover region or the US, in a JSON object.
++      tags:
++        - movies
++      parameters:
++        - in: path
++          name: movieId
++          required: true
++          schema:
++            type: number
++            example: 337401
++        - in: query
++          name: language
++          schema:
++            type: string
++            example: en
++      responses:
++        '200':
++          description: Home release status returned
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  status:
++                    type: string
++                    enum: [released, scheduled, theatrical, upcoming, unknown]
++                  date:
++                    type: string
++                    example: '2026-11-20T00:00:00.000Z'
++                  region:
++                    type: string
++                    example: US
++                  estimated:
++                    type: boolean
++                    example: false
+   /tv/{tvId}:
+     get:
+       summary: Get TV details
+diff --git a/server/lib/homeRelease.test.ts b/server/lib/homeRelease.test.ts
+new file mode 100644
+index 0000000..1adb47e
+--- /dev/null
++++ b/server/lib/homeRelease.test.ts
+@@ -0,0 +1,164 @@
++import assert from 'node:assert/strict';
++import { describe, it } from 'node:test';
++
++import type { TmdbMovieReleaseResult } from '@server/api/themoviedb/interfaces';
++import { getHomeRelease } from '@server/lib/homeRelease';
++
++const NOW = new Date('2026-12-13T12:00:00Z');
++
++const releases = (
++  ...entries: [region: string, type: number, date: string][]
++): TmdbMovieReleaseResult => {
++  const byRegion = new Map<string, { type: number; release_date: string }[]>();
++  for (const [region, type, date] of entries) {
++    byRegion.set(region, [
++      ...(byRegion.get(region) ?? []),
++      { type, release_date: date },
++    ]);
++  }
++  return {
++    results: [...byRegion].map(([region, dates]) => ({
++      iso_3166_1: region,
++      rating: '',
++      release_dates: dates.map((d) => ({ ...d, certification: '' })),
++    })),
++  };
++};
++
++describe('getHomeRelease', () => {
++  it('reports a past digital release in a watched region', () => {
++    const result = getHomeRelease(
++      releases(
++        ['FR', 3, '2026-10-01T00:00:00.000Z'],
++        ['US', 4, '2026-11-20T00:00:00.000Z']
++      ),
++      '2026-09-25',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.deepEqual(result, {
++      status: 'released',
++      date: '2026-11-20T00:00:00.000Z',
++      region: 'US',
++    });
++  });
++
++  it('treats a physical release like a digital one', () => {
++    const result = getHomeRelease(
++      releases(['FR', 5, '2026-12-01T00:00:00.000Z']),
++      undefined,
++      ['FR', 'US'],
++      NOW
++    );
++    assert.equal(result.status, 'released');
++  });
++
++  it('ignores releases in other regions', () => {
++    const result = getHomeRelease(
++      releases(
++        ['DE', 4, '2026-11-01T00:00:00.000Z'],
++        ['FR', 3, '2026-11-15T00:00:00.000Z']
++      ),
++      '2026-11-01',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.deepEqual(result, {
++      status: 'theatrical',
++      date: '2026-11-15T00:00:00.000Z',
++      region: 'FR',
++    });
++  });
++
++  it('announces a scheduled digital release', () => {
++    const result = getHomeRelease(
++      releases(
++        ['US', 3, '2026-11-20T00:00:00.000Z'],
++        ['US', 4, '2027-01-10T00:00:00.000Z']
++      ),
++      '2026-11-20',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.deepEqual(result, {
++      status: 'scheduled',
++      date: '2027-01-10T00:00:00.000Z',
++      region: 'US',
++    });
++  });
++
++  it('assumes a home release four months after theaters', () => {
++    const result = getHomeRelease(
++      releases(['FR', 3, '2026-06-01T00:00:00.000Z']),
++      '2026-06-01',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.deepEqual(result, {
++      status: 'released',
++      date: '2026-06-01T00:00:00.000Z',
++      region: 'FR',
++      estimated: true,
++    });
++  });
++
++  it('prefers the old theatrical release over a future re-release', () => {
++    const result = getHomeRelease(
++      releases(
++        ['US', 3, '1978-06-28T00:00:00.000Z'],
++        ['US', 5, '2027-03-01T00:00:00.000Z']
++      ),
++      '1978-06-28',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.equal(result.status, 'released');
++    assert.equal(result.estimated, true);
++  });
++
++  it('falls back on an old primary release date', () => {
++    const result = getHomeRelease(undefined, '1998-05-01', ['FR', 'US'], NOW);
++    assert.deepEqual(result, {
++      status: 'released',
++      date: '1998-05-01',
++      estimated: true,
++    });
++  });
++
++  it('announces an upcoming theatrical release', () => {
++    const result = getHomeRelease(
++      releases(
++        ['FR', 3, '2026-12-16T00:00:00.000Z'],
++        ['US', 3, '2026-12-18T00:00:00.000Z']
++      ),
++      '2026-12-16',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.deepEqual(result, {
++      status: 'upcoming',
++      date: '2026-12-16T00:00:00.000Z',
++      region: 'FR',
++    });
++  });
++
++  it('uses a recent primary date when no regional date exists', () => {
++    const result = getHomeRelease(
++      releases(['JP', 3, '2026-12-01T00:00:00.000Z']),
++      '2026-12-01',
++      ['FR', 'US'],
++      NOW
++    );
++    assert.deepEqual(result, { status: 'theatrical', date: '2026-12-01' });
++  });
++
++  it('uses a future primary date when no regional date exists', () => {
++    const result = getHomeRelease(undefined, '2027-05-01', ['FR', 'US'], NOW);
++    assert.deepEqual(result, { status: 'upcoming', date: '2027-05-01' });
++  });
++
++  it('stays unknown without any date', () => {
++    const result = getHomeRelease(undefined, '', ['FR', 'US'], NOW);
++    assert.deepEqual(result, { status: 'unknown' });
++  });
++});
+diff --git a/server/lib/homeRelease.ts b/server/lib/homeRelease.ts
+new file mode 100644
+index 0000000..2b1b210
+--- /dev/null
++++ b/server/lib/homeRelease.ts
+@@ -0,0 +1,134 @@
++import type { TmdbMovieReleaseResult } from '@server/api/themoviedb/interfaces';
++
++// TMDB release types: 1 Premiere, 2 Theatrical (limited), 3 Theatrical,
++// 4 Digital, 5 Physical, 6 TV
++const HOME_RELEASE_TYPES = [4, 5];
++const THEATRICAL_RELEASE_TYPES = [2, 3];
++
++// Usual delay between a theatrical release and the digital one (four months
++// in France, often less in the US). Past this window a film is considered
++// released at home even when TMDB has no digital or physical date for it.
++export const THEATRICAL_WINDOW_DAYS = 120;
++
++const DAY_MS = 24 * 60 * 60 * 1000;
++
++export interface HomeRelease {
++  /**
++   * - released: a digital or physical release has happened
++   * - scheduled: a digital or physical release is announced for later
++   * - theatrical: only in theaters so far
++   * - upcoming: not released anywhere yet
++   * - unknown: no usable date
++   */
++  status: 'released' | 'scheduled' | 'theatrical' | 'upcoming' | 'unknown';
++  /** ISO date of the release the status refers to */
++  date?: string;
++  /** Region of that release, absent when inferred from the primary date */
++  region?: string;
++  /** True when "released" is inferred from an old theatrical release */
++  estimated?: boolean;
++}
++
++const toTime = (date?: string): number =>
++  date ? Date.parse(date) : Number.NaN;
++
++/**
++ * Tells whether a movie can already be watched at home (digital or physical
++ * release) in any of the given regions.
++ */
++export const getHomeRelease = (
++  releaseDates: TmdbMovieReleaseResult | undefined,
++  primaryReleaseDate: string | undefined,
++  regions: string[],
++  now: Date = new Date()
++): HomeRelease => {
++  const nowTime = now.getTime();
++
++  const dates = (releaseDates?.results ?? [])
++    .filter((result) => regions.includes(result.iso_3166_1))
++    .flatMap((result) =>
++      result.release_dates.map((release) => ({
++        type: release.type,
++        date: release.release_date,
++        region: result.iso_3166_1,
++      }))
++    )
++    .filter((release) => !Number.isNaN(toTime(release.date)))
++    .sort((a, b) => toTime(a.date) - toTime(b.date));
++
++  const homeReleases = dates.filter((release) =>
++    HOME_RELEASE_TYPES.includes(release.type)
++  );
++
++  const pastHomeRelease = homeReleases.find(
++    (release) => toTime(release.date) <= nowTime
++  );
++  if (pastHomeRelease) {
++    return {
++      status: 'released',
++      date: pastHomeRelease.date,
++      region: pastHomeRelease.region,
++    };
++  }
++
++  const firstTheatrical = dates.find(
++    (release) =>
++      THEATRICAL_RELEASE_TYPES.includes(release.type) &&
++      toTime(release.date) <= nowTime
++  );
++
++  if (
++    firstTheatrical &&
++    nowTime - toTime(firstTheatrical.date) >= THEATRICAL_WINDOW_DAYS * DAY_MS
++  ) {
++    return {
++      status: 'released',
++      date: firstTheatrical.date,
++      region: firstTheatrical.region,
++      estimated: true,
++    };
++  }
++
++  // Every home release left is in the future
++  const nextHomeRelease = homeReleases[0];
++  if (nextHomeRelease) {
++    return {
++      status: 'scheduled',
++      date: nextHomeRelease.date,
++      region: nextHomeRelease.region,
++    };
++  }
++
++  if (firstTheatrical) {
++    return {
++      status: 'theatrical',
++      date: firstTheatrical.date,
++      region: firstTheatrical.region,
++    };
++  }
++
++  const nextTheatrical = dates.find((release) =>
++    THEATRICAL_RELEASE_TYPES.includes(release.type)
++  );
++  if (nextTheatrical) {
++    return {
++      status: 'upcoming',
++      date: nextTheatrical.date,
++      region: nextTheatrical.region,
++    };
++  }
++
++  // No usable date in these regions: fall back on the primary release date,
++  // knowing that older films are released at home everywhere.
++  const primaryTime = toTime(primaryReleaseDate);
++  if (Number.isNaN(primaryTime)) {
++    return { status: 'unknown' };
++  }
++  if (nowTime - primaryTime >= THEATRICAL_WINDOW_DAYS * DAY_MS) {
++    return { status: 'released', date: primaryReleaseDate, estimated: true };
++  }
++  return {
++    status: primaryTime <= nowTime ? 'theatrical' : 'upcoming',
++    date: primaryReleaseDate,
++  };
++};
+diff --git a/server/routes/movie.ts b/server/routes/movie.ts
+index affd2d5..f7f3f0d 100644
+--- a/server/routes/movie.ts
++++ b/server/routes/movie.ts
+@@ -6,6 +6,8 @@ import { MediaType } from '@server/constants/media';
+ import { getRepository } from '@server/datasource';
+ import Media from '@server/entity/Media';
+ import { Watchlist } from '@server/entity/Watchlist';
++import { getHomeRelease } from '@server/lib/homeRelease';
++import { getSettings } from '@server/lib/settings';
+ import logger from '@server/logger';
+ import { mapMovieDetails } from '@server/models/Movie';
+ import { mapMovieResult } from '@server/models/Search';
+@@ -60,6 +62,41 @@ movieRoutes.get('/:id', async (req, res, next) => {
+   }
+ });
+ 
++movieRoutes.get('/:id/homerelease', async (req, res, next) => {
++  const tmdb = new TheMovieDb();
++
++  try {
++    // Same request as the movie page, so both share the TMDB cache
++    const tmdbMovie = await tmdb.getMovie({
++      movieId: Number(req.params.id),
++      language: (req.query.language as string) ?? req.locale,
++    });
++
++    const region =
++      req.user?.settings?.discoverRegion ||
++      getSettings().main.discoverRegion ||
++      'US';
++
++    return res
++      .status(200)
++      .json(
++        getHomeRelease(tmdbMovie.release_dates, tmdbMovie.release_date, [
++          ...new Set([region, 'US']),
++        ])
++      );
++  } catch (e) {
++    logger.debug('Something went wrong retrieving movie home release', {
++      label: 'API',
++      errorMessage: e.message,
++      movieId: req.params.id,
++    });
++    return next({
++      status: 500,
++      message: 'Unable to retrieve movie home release.',
++    });
++  }
++});
++
+ movieRoutes.get('/:id/recommendations', async (req, res, next) => {
+   const tmdb = new TheMovieDb();
+ 
+diff --git a/src/components/MovieDetails/index.tsx b/src/components/MovieDetails/index.tsx
+index f541e6a..ca065d9 100644
+--- a/src/components/MovieDetails/index.tsx
++++ b/src/components/MovieDetails/index.tsx
+@@ -22,6 +22,7 @@ import PersonCard from '@app/components/PersonCard';
+ import RequestButton from '@app/components/RequestButton';
+ import Slider from '@app/components/Slider';
+ import StatusBadge from '@app/components/StatusBadge';
++import HomeReleaseBadge from '@app/components/TitleCard/HomeReleaseBadge';
+ import useDeepLinks from '@app/hooks/useDeepLinks';
+ import useLocale from '@app/hooks/useLocale';
+ import useSettings from '@app/hooks/useSettings';
+@@ -554,6 +555,16 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
+                   serviceUrl={data.mediaInfo?.serviceUrl4k}
+                 />
+               )}
++            <HomeReleaseBadge
++              id={data.id}
++              mediaType="movie"
++              variant="details"
++              disabled={
++                data.mediaInfo?.status === MediaStatus.AVAILABLE ||
++                data.mediaInfo?.status === MediaStatus.PARTIALLY_AVAILABLE ||
++                data.mediaInfo?.status === MediaStatus.BLOCKLISTED
++              }
++            />
+           </div>
+           <h1 data-testid="media-title">
+             {data.title}{' '}
+diff --git a/src/components/TitleCard/HomeReleaseBadge.tsx b/src/components/TitleCard/HomeReleaseBadge.tsx
+new file mode 100644
+index 0000000..e5166f4
+--- /dev/null
++++ b/src/components/TitleCard/HomeReleaseBadge.tsx
+@@ -0,0 +1,210 @@
++import defineMessages from '@app/utils/defineMessages';
++import { CalendarIcon, CloudIcon, TicketIcon } from '@heroicons/react/20/solid';
++import type { HomeRelease } from '@server/lib/homeRelease';
++import type { MediaType } from '@server/models/Search';
++import { useInView } from 'react-intersection-observer';
++import { useIntl } from 'react-intl';
++import useSWR from 'swr';
++
++const messages = defineMessages('components.TitleCard.HomeReleaseBadge', {
++  digital: 'Digital',
++  inTheaters: 'In theaters',
++  aired: 'Aired',
++  digitalReleasedOn: 'Digital release on {date}',
++  digitalLikely: 'Released in theaters on {date}, digital release very likely',
++  digitalScheduledOn: 'Digital release expected on {date}',
++  inTheatersSince: 'In theaters since {date}, no digital release yet',
++  inTheatersOn: 'In theaters on {date}',
++  airingSince: 'Airing since {date}',
++  premieresOn: 'Premieres on {date}',
++});
++
++interface HomeReleaseBadgeProps {
++  id: number;
++  mediaType: MediaType;
++  /** Full first air date, for TV shows */
++  firstAirDate?: string;
++  /** Do not fetch nor show anything (title already handled) */
++  disabled?: boolean;
++  /** Short label on title cards, full sentence on media pages */
++  variant?: 'card' | 'details';
++}
++
++// Green: watchable at home now. Teal outline: digital release to come.
++// Orange: theaters, solid when showing now, outline when to come.
++type Tone = 'digitalNow' | 'digitalLater' | 'theaterNow' | 'theaterLater';
++
++interface BadgeContent {
++  tone: Tone;
++  icon: React.ElementType;
++  /** Word or short date shown on title cards */
++  label: string;
++  /** Dates need the icon to tell digital from theaters; words do not */
++  iconOnCard: boolean;
++  description: string;
++}
++
++const toneClasses: Record<Tone, string> = {
++  digitalNow: 'border-green-500 bg-green-700/90 text-white',
++  digitalLater: 'border-teal-500 bg-gray-900/85 text-teal-200',
++  theaterNow: 'border-orange-500 bg-orange-700/90 text-white',
++  theaterLater: 'border-orange-500 bg-gray-900/85 text-orange-200',
++};
++
++// Beyond this, the day matters less than the year: show "Jan 2028"
++const FAR_DATE_MS = 335 * 24 * 60 * 60 * 1000;
++
++const HomeReleaseBadge = ({
++  id,
++  mediaType,
++  firstAirDate,
++  disabled = false,
++  variant = 'card',
++}: HomeReleaseBadgeProps) => {
++  const intl = useIntl();
++  const { ref, inView } = useInView({ triggerOnce: true });
++
++  const { data: release } = useSWR<HomeRelease>(
++    !disabled && inView && mediaType === 'movie'
++      ? `/api/v1/movie/${id}/homerelease`
++      : null
++  );
++
++  const longDate = (date: string) =>
++    intl.formatDate(date, {
++      year: 'numeric',
++      month: 'long',
++      day: 'numeric',
++      timeZone: 'UTC',
++    });
++
++  const shortDate = (date: string) =>
++    intl.formatDate(
++      date,
++      Math.abs(Date.parse(date) - Date.now()) > FAR_DATE_MS
++        ? { month: 'short', year: 'numeric', timeZone: 'UTC' }
++        : { day: 'numeric', month: 'short', timeZone: 'UTC' }
++    );
++
++  let content: BadgeContent | undefined;
++
++  if (disabled) {
++    content = undefined;
++  } else if (mediaType === 'movie' && release?.date) {
++    const date = release.date;
++    switch (release.status) {
++      case 'released':
++        content = {
++          tone: 'digitalNow',
++          icon: CloudIcon,
++          label: intl.formatMessage(messages.digital),
++          iconOnCard: false,
++          description: intl.formatMessage(
++            release.estimated
++              ? messages.digitalLikely
++              : messages.digitalReleasedOn,
++            { date: longDate(date) }
++          ),
++        };
++        break;
++      case 'scheduled':
++        content = {
++          tone: 'digitalLater',
++          icon: CloudIcon,
++          label: shortDate(date),
++          iconOnCard: true,
++          description: intl.formatMessage(messages.digitalScheduledOn, {
++            date: longDate(date),
++          }),
++        };
++        break;
++      case 'theatrical':
++        content = {
++          tone: 'theaterNow',
++          icon: TicketIcon,
++          label: intl.formatMessage(messages.inTheaters),
++          iconOnCard: false,
++          description: intl.formatMessage(messages.inTheatersSince, {
++            date: longDate(date),
++          }),
++        };
++        break;
++      case 'upcoming':
++        content = {
++          tone: 'theaterLater',
++          icon: TicketIcon,
++          label: shortDate(date),
++          iconOnCard: true,
++          description: intl.formatMessage(messages.inTheatersOn, {
++            date: longDate(date),
++          }),
++        };
++        break;
++    }
++  } else if (mediaType === 'tv' && firstAirDate) {
++    const aired = Date.parse(firstAirDate) <= Date.now();
++    content = aired
++      ? {
++          tone: 'digitalNow',
++          icon: CloudIcon,
++          label: intl.formatMessage(messages.aired),
++          iconOnCard: false,
++          description: intl.formatMessage(messages.airingSince, {
++            date: longDate(firstAirDate),
++          }),
++        }
++      : {
++          tone: 'digitalLater',
++          icon: CalendarIcon,
++          label: shortDate(firstAirDate),
++          iconOnCard: true,
++          description: intl.formatMessage(messages.premieresOn, {
++            date: longDate(firstAirDate),
++          }),
++        };
++  }
++
++  if (!content) {
++    // Empty anchor, so the release dates load once the card is on screen
++    return <span ref={ref} className="block h-0 w-0" aria-hidden="true" />;
++  }
++
++  const Icon = content.icon;
++
++  if (variant === 'details') {
++    return (
++      <span
++        ref={ref}
++        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold leading-5 shadow-md ${
++          toneClasses[content.tone]
++        }`}
++        data-testid="home-release-badge"
++      >
++        <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
++        <span>{content.description}</span>
++      </span>
++    );
++  }
++
++  // Same build as the type pill next to it, so both share one height
++  return (
++    <div
++      ref={ref}
++      className={`flex-none rounded-full border shadow-md ${
++        toneClasses[content.tone]
++      }`}
++      data-testid="home-release-badge"
++    >
++      <div
++        className="flex h-4 items-center gap-1 whitespace-nowrap px-2 text-xs font-medium uppercase tracking-wider sm:h-5"
++        aria-hidden="true"
++      >
++        {content.iconOnCard && <Icon className="h-3 w-3 flex-none" />}
++        {content.label}
++      </div>
++      <span className="sr-only">{content.description}</span>
++    </div>
++  );
++};
++
++export default HomeReleaseBadge;
+diff --git a/src/components/TitleCard/index.tsx b/src/components/TitleCard/index.tsx
+index 7f42004..f50b31f 100644
+--- a/src/components/TitleCard/index.tsx
++++ b/src/components/TitleCard/index.tsx
+@@ -6,6 +6,7 @@ import StatusBadgeMini from '@app/components/Common/StatusBadgeMini';
+ import Tooltip from '@app/components/Common/Tooltip';
+ import RequestModal from '@app/components/RequestModal';
+ import ErrorCard from '@app/components/TitleCard/ErrorCard';
++import HomeReleaseBadge from '@app/components/TitleCard/HomeReleaseBadge';
+ import Placeholder from '@app/components/TitleCard/Placeholder';
+ import { useIsTouch } from '@app/hooks/useIsTouch';
+ import useToasts from '@app/hooks/useToasts';
+@@ -81,6 +82,9 @@ const TitleCard = ({
+   const [showBlocklistModal, setShowBlocklistModal] = useState(false);
+   const cardRef = useRef<HTMLDivElement>(null);
+ 
++  // Keep the full date for the release badge of TV shows
++  const fullDate = year;
++
+   // Just to get the year from the date
+   if (year) {
+     year = year.slice(0, 4);
+@@ -385,24 +389,70 @@ const TitleCard = ({
+             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+             fill
+           />
+-          <div className="absolute left-0 right-0 flex items-center justify-between p-2">
+-            <div
+-              className={`pointer-events-none z-40 self-start rounded-full border shadow-md ${
+-                mediaType === 'movie' || mediaType === 'collection'
+-                  ? 'border-blue-500 bg-blue-600/80'
+-                  : 'border-purple-600 bg-purple-600/80'
+-              }`}
+-            >
+-              <div className="flex h-4 items-center px-2 py-2 text-center text-xs font-medium uppercase tracking-wider text-white sm:h-5">
+-                {mediaType === 'movie'
+-                  ? intl.formatMessage(globalMessages.movie)
+-                  : mediaType === 'collection'
+-                    ? intl.formatMessage(globalMessages.collection)
+-                    : intl.formatMessage(globalMessages.tvshow)}
++          <div className="absolute left-0 right-0 flex flex-col gap-1 p-2">
++            {/* Type pill and release badge on one line, wrapping if too long */}
++            <div className="flex items-center justify-between">
++              <div className="pointer-events-none z-40 flex min-w-0 flex-wrap items-center gap-1 self-start">
++                <div
++                  className={`rounded-full border shadow-md ${
++                    mediaType === 'movie' || mediaType === 'collection'
++                      ? 'border-blue-500 bg-blue-600/80'
++                      : 'border-purple-600 bg-purple-600/80'
++                  }`}
++                >
++                  <div className="flex h-4 items-center px-2 py-2 text-center text-xs font-medium uppercase tracking-wider text-white sm:h-5">
++                    {mediaType === 'movie'
++                      ? intl.formatMessage(globalMessages.movie)
++                      : mediaType === 'collection'
++                        ? intl.formatMessage(globalMessages.collection)
++                        : intl.formatMessage(globalMessages.tvshow)}
++                  </div>
++                </div>
++                {(mediaType === 'movie' || mediaType === 'tv') && (
++                  <HomeReleaseBadge
++                    id={id}
++                    mediaType={mediaType}
++                    firstAirDate={mediaType === 'tv' ? fullDate : undefined}
++                    // Not needed once the title has a status badge
++                    disabled={
++                      !!currentStatus && currentStatus !== MediaStatus.UNKNOWN
++                    }
++                  />
++                )}
+               </div>
++              {showDetail &&
++                showHideButton &&
++                currentStatus == MediaStatus.BLOCKLISTED && (
++                  <Tooltip
++                    content={intl.formatMessage(
++                      globalMessages.removefromBlocklist
++                    )}
++                  >
++                    <Button
++                      buttonType={'ghost'}
++                      className="z-40"
++                      buttonSize={'sm'}
++                      onClick={() => onClickShowBlocklistBtn()}
++                    >
++                      <EyeIcon className={'h-3'} />
++                    </Button>
++                  </Tooltip>
++                )}
++              {currentStatus && currentStatus !== MediaStatus.UNKNOWN && (
++                <div className="flex flex-col items-center gap-1">
++                  <div className="pointer-events-none z-40 flex">
++                    <StatusBadgeMini
++                      status={currentStatus}
++                      inProgress={inProgress}
++                      shrink
++                    />
++                  </div>
++                </div>
++              )}
+             </div>
++            {/* Hover actions below the badges, so they never cover them */}
+             {showDetail && currentStatus !== MediaStatus.BLOCKLISTED && (
+-              <div className="flex flex-col gap-1">
++              <div className="flex justify-end gap-1">
+                 {user?.userType !== UserType.PLEX &&
+                   (toggleWatchlist ? (
+                     <Button
+@@ -438,35 +488,6 @@ const TitleCard = ({
+                   )}
+               </div>
+             )}
+-            {showDetail &&
+-              showHideButton &&
+-              currentStatus == MediaStatus.BLOCKLISTED && (
+-                <Tooltip
+-                  content={intl.formatMessage(
+-                    globalMessages.removefromBlocklist
+-                  )}
+-                >
+-                  <Button
+-                    buttonType={'ghost'}
+-                    className="z-40"
+-                    buttonSize={'sm'}
+-                    onClick={() => onClickShowBlocklistBtn()}
+-                  >
+-                    <EyeIcon className={'h-3'} />
+-                  </Button>
+-                </Tooltip>
+-              )}
+-            {currentStatus && currentStatus !== MediaStatus.UNKNOWN && (
+-              <div className="flex flex-col items-center gap-1">
+-                <div className="pointer-events-none z-40 flex">
+-                  <StatusBadgeMini
+-                    status={currentStatus}
+-                    inProgress={inProgress}
+-                    shrink
+-                  />
+-                </div>
+-              </div>
+-            )}
+           </div>
+           <Transition
+             as={Fragment}
+diff --git a/src/components/TvDetails/index.tsx b/src/components/TvDetails/index.tsx
+index e6cfeb8..6f79f9c 100644
+--- a/src/components/TvDetails/index.tsx
++++ b/src/components/TvDetails/index.tsx
+@@ -24,6 +24,7 @@ import RequestButton from '@app/components/RequestButton';
+ import RequestModal from '@app/components/RequestModal';
+ import Slider from '@app/components/Slider';
+ import StatusBadge from '@app/components/StatusBadge';
++import HomeReleaseBadge from '@app/components/TitleCard/HomeReleaseBadge';
+ import Season from '@app/components/TvDetails/Season';
+ import useDeepLinks from '@app/hooks/useDeepLinks';
+ import useLocale from '@app/hooks/useLocale';
+@@ -610,6 +611,17 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
+                   serviceUrl={data.mediaInfo?.serviceUrl4k}
+                 />
+               )}
++            <HomeReleaseBadge
++              id={data.id}
++              mediaType="tv"
++              firstAirDate={data.firstAirDate}
++              variant="details"
++              disabled={
++                data.mediaInfo?.status === MediaStatus.AVAILABLE ||
++                data.mediaInfo?.status === MediaStatus.PARTIALLY_AVAILABLE ||
++                data.mediaInfo?.status === MediaStatus.BLOCKLISTED
++              }
++            />
+           </div>
+           <h1 data-testid="media-title">
+             {data.name}{' '}
+diff --git a/src/i18n/locale/en.json b/src/i18n/locale/en.json
+index 4a1a0ee..03c9afc 100644
+--- a/src/i18n/locale/en.json
++++ b/src/i18n/locale/en.json
+@@ -1358,6 +1358,16 @@
+   "components.StatusChecker.reloadApp": "Reload {applicationTitle}",
+   "components.StatusChecker.restartRequired": "Server Restart Required",
+   "components.StatusChecker.restartRequiredDescription": "Please restart the server to apply the updated settings.",
++  "components.TitleCard.HomeReleaseBadge.aired": "Aired",
++  "components.TitleCard.HomeReleaseBadge.airingSince": "Airing since {date}",
++  "components.TitleCard.HomeReleaseBadge.digital": "Digital",
++  "components.TitleCard.HomeReleaseBadge.digitalLikely": "Released in theaters on {date}, digital release very likely",
++  "components.TitleCard.HomeReleaseBadge.digitalReleasedOn": "Digital release on {date}",
++  "components.TitleCard.HomeReleaseBadge.digitalScheduledOn": "Digital release expected on {date}",
++  "components.TitleCard.HomeReleaseBadge.inTheaters": "In theaters",
++  "components.TitleCard.HomeReleaseBadge.inTheatersOn": "In theaters on {date}",
++  "components.TitleCard.HomeReleaseBadge.inTheatersSince": "In theaters since {date}, no digital release yet",
++  "components.TitleCard.HomeReleaseBadge.premieresOn": "Premieres on {date}",
+   "components.TitleCard.addToWatchList": "Add to watchlist",
+   "components.TitleCard.cleardata": "Clear Data",
+   "components.TitleCard.mediaerror": "{mediaType} Not Found",
+diff --git a/src/i18n/locale/fr.json b/src/i18n/locale/fr.json
+index 0f540f1..fa296e6 100644
+--- a/src/i18n/locale/fr.json
++++ b/src/i18n/locale/fr.json
+@@ -1072,6 +1072,16 @@
+   "components.PermissionEdit.autorequestSeriesDescription": "Autorise l'envoi de demandes automatiques pour les séries non-4K via la liste de suivi Plex.",
+   "components.StatusChecker.appUpdatedDescription": "Veuillez cliquer sur le bouton ci-dessous pour recharger l'application.",
+   "components.StatusChecker.restartRequiredDescription": "Veuillez redémarrer le serveur pour appliquer les paramètres mis à jour.",
++  "components.TitleCard.HomeReleaseBadge.aired": "Diffusée",
++  "components.TitleCard.HomeReleaseBadge.airingSince": "Diffusée depuis le {date}",
++  "components.TitleCard.HomeReleaseBadge.digital": "Numérique",
++  "components.TitleCard.HomeReleaseBadge.digitalLikely": "Sorti au cinéma le {date}, sortie numérique très probable",
++  "components.TitleCard.HomeReleaseBadge.digitalReleasedOn": "Sortie numérique le {date}",
++  "components.TitleCard.HomeReleaseBadge.digitalScheduledOn": "Sortie numérique prévue le {date}",
++  "components.TitleCard.HomeReleaseBadge.inTheaters": "Au cinéma",
++  "components.TitleCard.HomeReleaseBadge.inTheatersOn": "Au cinéma le {date}",
++  "components.TitleCard.HomeReleaseBadge.inTheatersSince": "Au cinéma depuis le {date}, pas encore de sortie numérique",
++  "components.TitleCard.HomeReleaseBadge.premieresOn": "Première diffusion le {date}",
+   "components.TitleCard.cleardata": "Effacer les données",
+   "components.TitleCard.mediaerror": "{mediaType} introuvable",
+   "components.TitleCard.tmdbid": "ID TMDB",
