@@ -2,8 +2,6 @@
 
 A patch for [Seerr](https://github.com/seerr-team/seerr) that shows on every poster whether a movie is already out on digital, still in theaters or not released yet. A GitHub Action rebuilds the Docker image for each new Seerr release.
 
-My family requests movies through Seerr. Many of them were still in theaters, so the request just sat there. Now the poster tells them if a movie is out for home viewing yet.
-
 ## What it adds
 
 On posters, next to the Movie or Series label:
